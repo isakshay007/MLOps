@@ -1,0 +1,42 @@
+{
+  "index_patterns": ["ml-monitoring*"],
+  "template": {
+    "settings": { "number_of_shards": 1, "number_of_replicas": 0 },
+    "mappings": {
+      "properties": {
+        "@timestamp":       { "type": "date" },
+        "logged_at":        { "type": "date" },
+        "event":            { "type": "keyword" },
+        "run_id":           { "type": "keyword" },
+        "year":             { "type": "integer" },
+        "model":            { "type": "keyword" },
+        "model_version":    { "type": "keyword" },
+        "role":             { "type": "keyword" },
+        "reason":           { "type": "keyword" },
+        "train_years":      { "type": "integer" },
+        "reference_years":  { "type": "integer" },
+        "params":           { "type": "flattened" },
+        "rows":             { "type": "integer" },
+        "areas":            { "type": "integer" },
+        "cv_mae":           { "type": "float" },
+        "mae":              { "type": "float" },
+        "rmse":             { "type": "float" },
+        "r2":               { "type": "float" },
+        "bias":             { "type": "float" },
+        "feature":          { "type": "keyword" },
+        "psi":              { "type": "float" },
+        "ks_statistic":     { "type": "float" },
+        "ks_pvalue":        { "type": "double" },
+        "reference_mean":   { "type": "float" },
+        "current_mean":     { "type": "float" },
+        "mean_change_pct":  { "type": "float" },
+        "drift_level":      { "type": "keyword" },
+        "severity":         { "type": "keyword" },
+        "drifted_features": { "type": "keyword" },
+        "mae_limit":        { "type": "float" },
+        "message":          { "type": "text" },
+        "final_model_version": { "type": "keyword" }
+      }
+    }
+  }
+}

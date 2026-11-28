@@ -1,0 +1,5 @@
+# Written by the ML pipeline at run time
+logs/
+# The repo-wide .gitignore ignores *.json and pipeline/ folders; these files are part of the lab
+!elasticsearch/templates/*.json
+!logstash/pipeline/

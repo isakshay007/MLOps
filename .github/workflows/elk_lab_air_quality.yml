@@ -1,0 +1,103 @@
+name: ELK Lab - Air Quality ML Monitoring
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'Labs/ELK_Labs/ELK_Docker/**'
+      # Docs-only edits don't change the pipeline
+      - '!Labs/ELK_Labs/ELK_Docker/**/*.md'
+      - '!Labs/ELK_Labs/ELK_Docker/assets/**'
+      - '.github/workflows/elk_lab_air_quality.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'Labs/ELK_Labs/ELK_Docker/**'
+      - '!Labs/ELK_Labs/ELK_Docker/**/*.md'
+      - '!Labs/ELK_Labs/ELK_Docker/assets/**'
+      - '.github/workflows/elk_lab_air_quality.yml'
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+    working-directory: Labs/ELK_Labs/ELK_Docker
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+
+    - name: Set up Python
+      uses: actions/setup-python@v7
+      with:
+        python-version: "3.12"
+        cache: pip
+        cache-dependency-path: Labs/ELK_Labs/ELK_Docker/ml/requirements*.txt
+
+    - name: Install dependencies
+      run: pip install -r ml/requirements.txt -r ml/requirements-test.txt
+
+    - name: Run tests
+      run: pytest -v tests
+
+  stack:
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+
+    - name: Start the ELK stack and the ML pipeline
+      run: docker compose up -d --build
+
+    - name: Wait for the Kibana dashboard import
+      run: |
+        for i in $(seq 1 90); do
+          state=$(docker compose ps -a kibana-setup --format '{{.State}} {{.ExitCode}}')
+          [[ "$state" == exited* ]] && break
+          sleep 5
+        done
+        docker compose logs kibana-setup
+        [ "$state" = "exited 0" ]
+
+    - name: Check what reached Elasticsearch
+      run: |
+        count() { curl -s "localhost:9200/$1/_count" -H 'Content-Type: application/json' ${2:+-d "$2"} | jq .count; }
+        for i in $(seq 1 30); do [ "$(count ml-monitoring)" = 49 ] && break; sleep 5; done
+        echo "ml-monitoring: $(count ml-monitoring) docs, air-quality: $(count air-quality) docs"
+        [ "$(count ml-monitoring)" = 49 ]
+        [ "$(count air-quality)" = 16122 ]
+        # The 2016 critical alert, stored with numeric fields
+        crit=$(curl -s "localhost:9200/ml-monitoring/_search?q=severity:critical" | jq -c '.hits.hits[0]._source | {year, mae, mae_limit}')
+        echo "critical alert: $crit"
+        [ "$(echo "$crit" | jq .year)" = 2016 ]
+        curl -s localhost:9200/ml-monitoring/_mapping | jq -e '.["ml-monitoring"].mappings.properties.mae.type == "float"'
+
+    - name: Check the Kibana dashboard
+      run: |
+        curl -sf localhost:5601/api/saved_objects/dashboard/air-quality-ml-monitoring | jq -r .attributes.title
+
+    - name: Re-run the pipeline (documents are updated, not duplicated)
+      run: |
+        docker compose run --rm ml-pipeline
+        sleep 20
+        [ "$(curl -s localhost:9200/ml-monitoring/_count | jq .count)" = 49 ]
+
+    - name: Save container logs
+      if: always()
+      run: docker compose logs --no-color > stack.log 2>&1
+
+    - name: Upload logs
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: elk-lab-logs
+        path: |
+          Labs/ELK_Labs/ELK_Docker/stack.log
+          Labs/ELK_Labs/ELK_Docker/logs/
+        if-no-files-found: ignore

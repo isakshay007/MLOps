@@ -1,0 +1,23 @@
+{
+  "index_patterns": ["air-quality*"],
+  "template": {
+    "settings": { "number_of_shards": 1, "number_of_replicas": 0 },
+    "mappings": {
+      "properties": {
+        "@timestamp":     { "type": "date" },
+        "unique_id":      { "type": "keyword" },
+        "indicator_id":   { "type": "integer" },
+        "name":           { "type": "keyword" },
+        "measure":        { "type": "keyword" },
+        "measure_info":   { "type": "keyword" },
+        "geo_type":       { "type": "keyword" },
+        "geo_join_id":    { "type": "keyword" },
+        "geo_place_name": { "type": "keyword" },
+        "time_period":    { "type": "keyword" },
+        "start_date":     { "type": "keyword" },
+        "value":          { "type": "float" },
+        "note":           { "type": "text" }
+      }
+    }
+  }
+}

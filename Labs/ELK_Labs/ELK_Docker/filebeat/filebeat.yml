@@ -1,0 +1,14 @@
+# Ships the ML pipeline's JSON log lines to Logstash. (The original filebeat.yml pointed at
+# TLS certificates and credentials that didn't exist, and no service used it.)
+filebeat.inputs:
+  - type: filestream
+    id: ml-monitoring-log
+    paths:
+      - /usr/share/filebeat/ml_logs/*.log
+    # The pipeline rewrites the log on every run; pick up the new file from the start
+    prospector.scanner.check_interval: 2s
+
+output.logstash:
+  hosts: ["logstash:5044"]
+
+logging.level: info

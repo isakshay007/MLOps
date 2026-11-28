@@ -1,78 +1,105 @@
-version: '3.6'
+# ELK stack for monitoring an air quality ML model.
+#
+#   ml-pipeline --(logs/ml_monitoring.log)--> filebeat --> logstash --> elasticsearch <-- kibana
+#   logstash_ingest_data/Air_Quality.csv ----------------> logstash ---^
+#
+# es-setup loads the index templates before Logstash starts; kibana-setup imports the
+# dashboard once Kibana is up. Security is off because this is a local, single-user lab.
+name: elk-air-quality
 
 services:
-  # Elasticsearch service configuration
-  Elasticsearch:
-    image: elasticsearch:7.16.2  # Elasticsearch image version
-    container_name: elasticsearch
-    restart: always  # Ensures the container restarts automatically on failure
+  elasticsearch:
+    image: elasticsearch:9.5.3
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+      # Don't stop accepting writes on laptops with a nearly full disk
+      cluster.routing.allocation.disk.threshold_enabled: "false"
     volumes:
-      - elastic_data:/usr/share/elasticsearch/data/  # Persistent data volume
-      - ./logstash/:/logstash_dir  # Volume for Logstash configurations
-    environment:
-      ES_JAVA_OPTS: "-Xmx256m -Xms256m"  # Java options for Elasticsearch
-      discovery.type: single-node  # Configuration for a single-node cluster
+      - es-data:/usr/share/elasticsearch/data
     ports:
-      - '9200:9200'  # Port for Elasticsearch HTTP interface
-      - '9300:9300'  # Port for Elasticsearch TCP transport
-    networks:
-      - elk  # Connects to the 'elk' network
+      - "127.0.0.1:9200:9200"   # only reachable from this machine
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' || exit 1"]
+      interval: 10s
+      retries: 30
 
-  # Logstash service configuration
-  Logstash:
-    image: logstash:7.16.2  # Logstash image version
-    container_name: logstash
-    restart: always  # Ensures the container restarts automatically on failure
+  es-setup:
+    image: curlimages/curl:8.11.1
+    entrypoint: ["sh", "/es-setup.sh"]
     volumes:
-      - ./logstash/:/logstash_dir  # Mounts the Logstash configuration directory
-    command: logstash -f /logstash_dir/logstash.conf  # Command to start Logstash
+      - ./setup/es-setup.sh:/es-setup.sh:ro
+      - ./elasticsearch/templates:/templates:ro
     depends_on:
-      - Elasticsearch  # Depends on Elasticsearch service to be started first
-    ports:
-      - '9600:9600'  # Port for Logstash HTTP interface
-    environment:
-      LS_JAVA_OPTS: "-Xmx256m -Xms256m"  # Java options for Logstash
-    networks:
-      - elk  # Connects to the 'elk' network
+      elasticsearch:
+        condition: service_healthy
 
-  # Kibana service configuration
-  Kibana:
-    image: kibana:7.16.2  # Kibana image version
-    container_name: kibana
-    restart: always  # Ensures the container restarts automatically on failure
-    ports:
-      - '5601:5601'  # Port for Kibana web interface
+  logstash:
+    image: logstash:9.5.3
     environment:
-      - ELASTICSEARCH_URL=http://elasticsearch:9200  # URL for connecting to Elasticsearch
-      - xpack.security.enabled=false  # Disables security features
-      - xpack.encryptedSavedObjects.encryptionKey=TnX1pCE7fwYV3jSBDcg7nd/L821GTk/w/aVde8Q4lnY=  # Key for encrypted saved objects
+      LS_JAVA_OPTS: "-Xms256m -Xmx256m"
+      XPACK_MONITORING_ENABLED: "false"
+    volumes:
+      - ./logstash/pipeline:/usr/share/logstash/pipeline:ro
+      - ./logstash_ingest_data:/usr/share/logstash/ingest_data:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9600/ || exit 1"]
+      interval: 10s
+      retries: 30
     depends_on:
-      - Elasticsearch  # Depends on Elasticsearch service to be started first
-    networks:
-      - elk  # Connects to the 'elk' network
-  
-  metricbeat:
-    image: docker.elastic.co/beats/metricbeat:7.16.2
-    container_name: metricbeat
-    restart: always
+      es-setup:
+        condition: service_completed_successfully
+
+  filebeat:
+    image: docker.elastic.co/beats/filebeat:9.5.3
     user: root
-    depends_on:
-      - Elasticsearch
+    command: ["filebeat", "-e", "--strict.perms=false"]
     volumes:
-      - ./metricbeat.yml:/usr/share/metricbeat/metricbeat.yml:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    environment:
-      ELASTIC_HOSTS: "elasticsearch:9200"
-      LOGSTASH_HOSTS: "logstash:9600"
-      KIBANA_HOSTS: "kibana:5601"
-      BEAT_STRICT_PERMS: "false"          # <--- Add this line
-    command: ["metricbeat", "-e"]
-    networks:
-      - elk
+      - ./filebeat/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - ./logs:/usr/share/filebeat/ml_logs:ro
+    depends_on:
+      logstash:
+        condition: service_healthy
 
+  ml-pipeline:
+    build: ./ml
+    environment:
+      LOG_FILE: /app/logs/ml_monitoring.log
+      EVENT_DELAY: "0.2"
+    volumes:
+      - ./logs:/app/logs
+      - ./logstash_ingest_data:/logstash_ingest_data:ro
+    depends_on:
+      filebeat:
+        condition: service_started
+
+  kibana:
+    image: kibana:9.5.3
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+      TELEMETRY_OPTIN: "false"
+      TELEMETRY_ALLOWCHANGINGOPTINSTATUS: "false"   # hides the usage-collection banner
+      XPACK_SECURITY_SHOWINSECURECLUSTERWARNING: "false"   # security is off on purpose for this local lab
+    ports:
+      - "127.0.0.1:5601:5601"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:5601/api/status | grep -q '\"level\":\"available\"'"]
+      interval: 10s
+      retries: 60
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+  kibana-setup:
+    image: curlimages/curl:8.11.1
+    entrypoint: ["sh", "/kibana-setup.sh"]
+    volumes:
+      - ./setup/kibana-setup.sh:/kibana-setup.sh:ro
+      - ./kibana:/kibana:ro
+    depends_on:
+      kibana:
+        condition: service_healthy
 
 volumes:
-  elastic_data:  # Defines a volume for Elasticsearch data
-
-networks:
-  elk:  # Defines the 'elk' network used by all services
+  es-data:
